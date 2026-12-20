@@ -316,6 +316,36 @@ Measurements and root cause:
 Treat the 0 % / 0 % above as what one favourable session can tell you, and
 no more.
 
+**Clean-room identity verification gate (`egis_identity_check.h`).** To address
+the same-flow/same-period false-accept failure mode above without vendor code,
+the Gabor matcher now includes a clean-room second-stage identity gate
+([`driver/egis0576/gabor/egis_identity_check.h`](driver/egis0576/gabor/egis_identity_check.h),
+enabled by `EM_ID_ENABLE=1` in [`egis_match_check.h`](driver/egis0576/gabor/egis_match_check.h)).
+Any pair scoring `>= 0.70` in the Gabor front-end is checked on two
+identity-specific signals after sub-pixel `g_cos` refinement and per-block
+elastic micro-alignment:
+1. **Harmonic-whitened fine residual** — a 2-pass local (`sigma=3.0`)
+   projection onto the 1st, 2nd, and 3rd quadrature ridge harmonics suppresses
+   generic ridge-wave and contrast-envelope leakage while preserving non-periodic
+   2-D pores and skin micro-texture (`EM_ID_RESID_STRONG = 0.14`).
+2. **Topological phase dislocations** — Larkin–Fletcher `2x2` quadrature phase
+   winding (`sign` + steering-aligned F1) with a bounded top-12 singularity
+   fallback hypothesis check when the primary alignment misses.
+
+Verification so far:
+- **Synthetic & adversarial suite** (`make -C tools/accuracy test`,
+  [`tools/accuracy/test_gabor_identity.c`](tools/accuracy/test_gabor_identity.c)):
+  8/8 pass — accepts rigid and elastic genuine warps, rejects same-flow/period
+  impostors, flow-only reconstructions, spatially varying 2nd/3rd harmonic
+  bleed, and synthetic artefacts (sine/noise/gradient) within `< 10 ms`
+  incremental latency (`~8.7 ms` measured in `-O3`).
+- **Live EH576 spot-check (1 unit, 1 person, 20-frame gallery):** 3/5 genuine
+  presses accepted (`cur_resid` up to `0.4170`, `f1 = 1.00`) and **0/15**
+  same-person impostor presses accepted (blocking all 3/15 false accepts
+  that the ungated Gabor matcher scored `0.7665–0.7976`). Multi-session
+  evaluation via `tools/accuracy/evaluate.py` on the reference datasets is still
+  needed to establish final FAR/FRR across units.
+
 Two other flavours build from the same tree, for comparison rather than use:
 
 ```bash
