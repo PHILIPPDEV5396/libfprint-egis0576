@@ -314,106 +314,111 @@ eg_id_quad_gabor (const double *norm, const double *ridge, double period,
 }
 
 /* Compute identity residual orthogonal to the generic ridge wave:
- *   1) Local (Gaussian sigma=3) projection onto unit quadrature fundamental
- *      (cos phi, sin phi), cancelling local period/amplitude mismatch on
- *      purely sinusoidal flow-only reconstructions.
- *   2) Global 7-parameter ridge-profile whitening onto
- *      {1, cos phi, sin phi, cos 2phi, sin 2phi, cos 3phi, sin 3phi},
- *      removing shared ridge-width/asymmetry harmonics across different fingers. */
+ *   Local (Gaussian sigma=2.0) 2-pass sequential projection onto unit
+ *   quadrature harmonics (cos k*phi, sin k*phi) for k = 1, 2, 3.
+ *   Removing the 2nd and 3rd harmonics locally (with a second pass to clear
+ *   finite-window cross-term leakage) suppresses ridge-profile leakage under
+ *   spatially varying contrast, period, or Gabor steering error while
+ *   preserving non-periodic 2-D pores and skin micro-texture.
+ *   Reuses den_c = blur(c_k^2) across passes and uses den_s = 1 - den_c
+ *   (since c_k^2 + s_k^2 = 1 for unit quadrature phasors). */
 static void
 eg_id_compute_residual (EgScratch *S, EgIdFeat *f)
 {
-  double *num_c = S->a, *den_c = S->b, *num_s = S->c, *den_s = S->d;
-  double eq[7][8];
+  double *num_c = S->a, *num_s = S->c;
+  double *c1_buf = S->e, *s1_buf = S->coh;
+  double *den_c_buf[3] = { S->img, S->ridge, S->energy };
+  const double sigma = 2.0;
 
   for (int i = 0; i < EM_N; i++)
     {
       double gc = f->gcos[i], gs = f->gsin[i];
       double amp = hypot (gc, gs) + 1e-6;
-      double c1 = gc / amp, s1 = gs / amp;
 
-      num_c[i] = S->norm[i] * c1;
-      den_c[i] = c1 * c1;
-      num_s[i] = S->norm[i] * s1;
-      den_s[i] = s1 * s1;
-    }
-  eg_blur (num_c, num_c, 3.0, S->tmp);
-  eg_blur (den_c, den_c, 3.0, S->tmp);
-  eg_blur (num_s, num_s, 3.0, S->tmp);
-  eg_blur (den_s, den_s, 3.0, S->tmp);
-
-  for (int i = 0; i < EM_N; i++)
-    {
-      double gc = f->gcos[i], gs = f->gsin[i];
-      double amp = hypot (gc, gs) + 1e-6;
-      double c1 = gc / amp, s1 = gs / amp;
-      double ac = num_c[i] / (den_c[i] + 1e-3);
-      double as = num_s[i] / (den_s[i] + 1e-3);
-
-      f->resid[i] = S->norm[i] - ac * c1 - as * s1;
+      c1_buf[i] = gc / amp;
+      s1_buf[i] = gs / amp;
+      f->resid[i] = S->norm[i];
     }
 
-  memset (eq, 0, sizeof eq);
-  for (int i = 0; i < EM_N; i++)
+  for (int k = 1; k <= 3; k++)
     {
-      double gc, gs, amp, c1, s1, c2, s2, b[7], y;
-
-      if (!f->sup[i])
-        continue;
-      gc = f->gcos[i];
-      gs = f->gsin[i];
-      amp = hypot (gc, gs) + 1e-6;
-      c1 = gc / amp;
-      s1 = gs / amp;
-      c2 = c1 * c1 - s1 * s1;
-      s2 = 2.0 * c1 * s1;
-      b[0] = 1.0;
-      b[1] = c1;
-      b[2] = s1;
-      b[3] = c2;
-      b[4] = s2;
-      b[5] = c2 * c1 - s2 * s1;
-      b[6] = s2 * c1 + c2 * s1;
-      y = f->resid[i];
-      for (int r = 0; r < 7; r++)
+      double *dc = den_c_buf[k - 1];
+      for (int i = 0; i < EM_N; i++)
         {
-          double br = b[r];
-          eq[r][7] += br * y;
-          for (int c = 0; c < 7; c++)
-            eq[r][c] += br * b[c];
+          double c1 = c1_buf[i], s1 = s1_buf[i], ck;
+          if (k == 1)
+            ck = c1;
+          else if (k == 2)
+            ck = c1 * c1 - s1 * s1;
+          else
+            ck = (c1 * c1 - s1 * s1) * c1 - (2.0 * c1 * s1) * s1;
+          dc[i] = ck * ck;
         }
+      eg_blur (dc, dc, sigma, S->tmp);
     }
 
-  for (int r = 0; r < 7; r++)
-    eq[r][r] += 1e-6;
-  for (int p = 0; p < 7; p++)
+  for (int pass = 0; pass < 2; pass++)
     {
-      double piv = eq[p][p];
-      for (int c = 0; c <= 7; c++)
-        eq[p][c] /= piv;
-      for (int r = 0; r < 7; r++)
-        if (r != p)
-          {
-            double fac = eq[r][p];
-            for (int c = 0; c <= 7; c++)
-              eq[r][c] -= fac * eq[p][c];
-          }
-    }
+      for (int k = 1; k <= 3; k++)
+        {
+          double *dc = den_c_buf[k - 1];
 
-  for (int i = 0; i < EM_N; i++)
-    {
-      double gc = f->gcos[i], gs = f->gsin[i];
-      double amp = hypot (gc, gs) + 1e-6;
-      double c1 = gc / amp, s1 = gs / amp;
-      double c2 = c1 * c1 - s1 * s1;
-      double s2 = 2.0 * c1 * s1;
-      double c3 = c2 * c1 - s2 * s1;
-      double s3 = s2 * c1 + c2 * s1;
-      double pred = eq[0][7]
-                    + eq[1][7] * c1 + eq[2][7] * s1
-                    + eq[3][7] * c2 + eq[4][7] * s2
-                    + eq[5][7] * c3 + eq[6][7] * s3;
-      f->resid[i] -= pred;
+          for (int i = 0; i < EM_N; i++)
+            {
+              double c1 = c1_buf[i], s1 = s1_buf[i], ck, sk;
+              if (k == 1)
+                {
+                  ck = c1;
+                  sk = s1;
+                }
+              else if (k == 2)
+                {
+                  ck = c1 * c1 - s1 * s1;
+                  sk = 2.0 * c1 * s1;
+                }
+              else
+                {
+                  double c2 = c1 * c1 - s1 * s1;
+                  double s2 = 2.0 * c1 * s1;
+                  ck = c2 * c1 - s2 * s1;
+                  sk = s2 * c1 + c2 * s1;
+                }
+
+              num_c[i] = f->resid[i] * ck;
+              num_s[i] = f->resid[i] * sk;
+            }
+          eg_blur (num_c, num_c, sigma, S->tmp);
+          eg_blur (num_s, num_s, sigma, S->tmp);
+
+          for (int i = 0; i < EM_N; i++)
+            {
+              double c1 = c1_buf[i], s1 = s1_buf[i], ck, sk, ds, ac, as;
+              if (k == 1)
+                {
+                  ck = c1;
+                  sk = s1;
+                }
+              else if (k == 2)
+                {
+                  ck = c1 * c1 - s1 * s1;
+                  sk = 2.0 * c1 * s1;
+                }
+              else
+                {
+                  double c2 = c1 * c1 - s1 * s1;
+                  double s2 = 2.0 * c1 * s1;
+                  ck = c2 * c1 - s2 * s1;
+                  sk = s2 * c1 + c2 * s1;
+                }
+
+              ds = 1.0 - dc[i];
+              if (ds < 0.0)
+                ds = 0.0;
+              ac = num_c[i] / (dc[i] + 1e-3);
+              as = num_s[i] / (ds + 1e-3);
+              f->resid[i] -= ac * ck + as * sk;
+            }
+        }
     }
 }
 

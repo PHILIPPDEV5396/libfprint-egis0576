@@ -376,6 +376,73 @@ render_smooth_gradient (uint8_t *out)
       out[y * EM_W + x] = clamp_u8 (60.0 + 1.8 * x + 1.4 * y);
 }
 
+/* Harmonic ridge-profile attack generator (2nd + 3rd harmonics with spatially
+ * varying ridge contrast and period). Reproduces local harmonic leakage when
+ * harmonics are only removed globally. */
+static void
+render_harmonic_attack (const FingerSpec *s, double h2c, double h2s,
+                        double h3c, double h3s, double contrast_mod,
+                        double noise_sd, uint64_t seed, uint8_t *out)
+{
+  Prng p;
+  prng_seed (&p, seed);
+
+  for (int y = 0; y < EM_H; y++)
+    {
+      for (int x = 0; x < EM_W; x++)
+        {
+          double phi = base_phase (s, (double) x, (double) y);
+          double ridge, amp_mod, val;
+
+          if (!s->flow_only)
+            {
+              for (int k = 0; k < s->ndisloc; k++)
+                phi += (double) s->disloc[k].sign
+                       * atan2 ((double) y - s->disloc[k].y,
+                                (double) x - s->disloc[k].x);
+            }
+
+          ridge = cos (phi)
+                  + h2c * cos (2.0 * phi) + h2s * sin (2.0 * phi)
+                  + h3c * cos (3.0 * phi) + h3s * sin (3.0 * phi);
+
+          /* Smooth spatial contrast/period envelope across the patch */
+          amp_mod = 1.0 + contrast_mod
+                    * sin (2.0 * T_PI * (double) x / (double) EM_W)
+                    * cos (2.0 * T_PI * (double) y / (double) EM_H);
+          val = s->base_level + s->ridge_amp * amp_mod * ridge;
+
+          if (!s->flow_only)
+            {
+              double ridge_env = 0.5 * (cos (phi) + 1.0);
+              for (int k = 0; k < s->npores; k++)
+                {
+                  double dx = (double) x - s->pores[k].x;
+                  double dy = (double) y - s->pores[k].y;
+                  double r2 = dx * dx + dy * dy;
+                  double s2 = s->pores[k].sigma * s->pores[k].sigma;
+                  if (r2 < 9.0 * s2)
+                    val -= s->pores[k].depth * exp (-r2 / (2.0 * s2))
+                           * (0.35 + 0.65 * ridge_env);
+                }
+              for (int k = 0; k < s->nblobs; k++)
+                {
+                  double dx = (double) x - s->blobs[k].x;
+                  double dy = (double) y - s->blobs[k].y;
+                  double r2 = dx * dx + dy * dy;
+                  double s2 = s->blobs[k].sigma * s->blobs[k].sigma;
+                  if (r2 < 9.0 * s2)
+                    val += s->blobs[k].amp * exp (-r2 / (2.0 * s2));
+                }
+            }
+
+          if (noise_sd > 0.0)
+            val += noise_sd * prng_normal (&p);
+          out[y * EM_W + x] = clamp_u8 (val);
+        }
+    }
+}
+
 /* ---- Timing helper ------------------------------------------------------- */
 static double
 now_ms (void)
@@ -409,7 +476,7 @@ main (void)
   WarpSpec w_flow = { 0.0, 0.0, 0.0, 0.0, 0.0, 5005ULL };
 
   int passed = 0;
-  int total = 7;
+  int total = 8;
 
   make_finger_a (&fa);
   make_finger_impostor (&fb);
@@ -638,6 +705,70 @@ main (void)
       }
 
     egis_engine_free (eng);
+    if (ok)
+      passed++;
+  }
+
+  /* 8. Regression: 2nd+3rd harmonic ridge profile with spatially varying
+   *    contrast/period (both flow-only and impostor with distinct pores).
+   *    Global harmonic regression leaks locally and falsely accepts both. */
+  {
+    FingerSpec hflow, himp_a, himp_b;
+    uint8_t raw_hf_a[EM_N], raw_hf_b[EM_N];
+    uint8_t raw_hi_a[EM_N], raw_hi_b[EM_N];
+    EmFrame f_hf_a, f_hf_b, f_hi_a, f_hi_b;
+    double cls_hf, raw_hf, cls_hi, raw_hi;
+    int ok;
+
+    init_base_finger (&hflow);
+    hflow.flow_only = 1;
+    hflow.period = 5.51;
+    hflow.base_theta = -8.3 * T_PI / 180.0;
+    hflow.ridge_amp = 61.0;
+
+    init_base_finger (&himp_a);
+    himp_a.period = 5.97;
+    himp_a.base_theta = -7.86 * T_PI / 180.0;
+    himp_a.ridge_amp = 57.0;
+    himp_a.ndisloc = 0;
+    populate_fine_detail (&himp_a, 0x8001A1A1A1A1A1A1ULL);
+    himp_a.npores = 30;
+    himp_a.nblobs = 18;
+
+    init_base_finger (&himp_b);
+    himp_b.period = 5.97;
+    himp_b.base_theta = -7.86 * T_PI / 180.0;
+    himp_b.ridge_amp = 57.0;
+    himp_b.ndisloc = 0;
+    populate_fine_detail (&himp_b, 0x8002B2B2B2B2B2B2ULL);
+    himp_b.npores = 30;
+    himp_b.nblobs = 18;
+
+    /* 8a: pure flow-only with shared 2nd+3rd harmonics + varying contrast */
+    render_harmonic_attack (&hflow, 0.27, -0.10, 0.06, 0.10, 0.18, 3.0, 8101ULL, raw_hf_a);
+    render_harmonic_attack (&hflow, 0.25, -0.10, 0.06, 0.10, -0.12, 3.5, 8102ULL, raw_hf_b);
+    /* 8b: distinct impostors sharing flow, phase, and 2nd+3rd harmonics */
+    render_harmonic_attack (&himp_a, 0.24, 0.12, 0.04, 0.06, 0.18, 2.0, 8201ULL, raw_hi_a);
+    render_harmonic_attack (&himp_b, 0.24, 0.12, 0.04, 0.06, -0.12, 2.0, 8202ULL, raw_hi_b);
+
+    em_frame_compute (raw_hf_a, &f_hf_a);
+    em_frame_compute (raw_hf_b, &f_hf_b);
+    em_frame_compute (raw_hi_a, &f_hi_a);
+    em_frame_compute (raw_hi_b, &f_hi_b);
+
+    cls_hf = em_match (&f_hf_a, &f_hf_b);
+    raw_hf = em_match_raw (&f_hf_a, &f_hf_b, raw_hf_a, raw_hf_b);
+    cls_hi = em_match (&f_hi_a, &f_hi_b);
+    raw_hi = em_match_raw (&f_hi_a, &f_hi_b, raw_hi_a, raw_hi_b);
+
+    ok = (cls_hf >= EM_FQ_GATE_FROM && fabs (raw_hf - EM_ID_REJECT) < 1e-9 &&
+          cls_hi >= EM_FQ_GATE_FROM && fabs (raw_hi - EM_ID_REJECT) < 1e-9);
+    printf ("%-36s %9.4f %9.4f %8s\n", "8. Harmonic leak (flow/impostor)",
+            raw_hf > raw_hi ? raw_hf : raw_hi,
+            cls_hf < cls_hi ? cls_hf : cls_hi,
+            ok ? "PASS" : "FAIL");
+    printf ("   detail: flow raw=%.4f cls=%.4f | impostor raw=%.4f cls=%.4f\n",
+            raw_hf, cls_hf, raw_hi, cls_hi);
     if (ok)
       passed++;
   }
