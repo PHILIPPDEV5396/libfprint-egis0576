@@ -174,7 +174,7 @@ typedef struct
 #define EM_ID_MIN_BLOCKS 4
 #endif
 #ifndef EM_ID_RESID_STRONG
-#define EM_ID_RESID_STRONG 0.16
+#define EM_ID_RESID_STRONG 0.14
 #endif
 #ifndef EM_ID_RESID_SOFT
 #define EM_ID_RESID_SOFT 0.09

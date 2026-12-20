@@ -314,21 +314,24 @@ eg_id_quad_gabor (const double *norm, const double *ridge, double period,
 }
 
 /* Compute identity residual orthogonal to the generic ridge wave:
- *   Local (Gaussian sigma=2.0) 2-pass sequential projection onto unit
- *   quadrature harmonics (cos k*phi, sin k*phi) for k = 1, 2, 3.
- *   Removing the 2nd and 3rd harmonics locally (with a second pass to clear
- *   finite-window cross-term leakage) suppresses ridge-profile leakage under
- *   spatially varying contrast, period, or Gabor steering error while
- *   preserving non-periodic 2-D pores and skin micro-texture.
+ *   Local (Gaussian sigma=EG_ID_RESID_SIGMA, default 3.0) 2-pass sequential
+ *   projection onto unit quadrature harmonics (cos k*phi, sin k*phi) for
+ *   k = 1, 2, 3. Using sigma=3.0 (~half a ridge period on the 70x57 sensor)
+ *   suppresses ridge-profile leakage under spatially varying contrast, period,
+ *   or Gabor steering error without overfitting 2-3 px real skin pores and
+ *   micro-texture.
  *   Reuses den_c = blur(c_k^2) across passes and uses den_s = 1 - den_c
  *   (since c_k^2 + s_k^2 = 1 for unit quadrature phasors). */
+#ifndef EG_ID_RESID_SIGMA
+#define EG_ID_RESID_SIGMA 3.0
+#endif
 static void
 eg_id_compute_residual (EgScratch *S, EgIdFeat *f)
 {
   double *num_c = S->a, *num_s = S->c;
   double *c1_buf = S->e, *s1_buf = S->coh;
   double *den_c_buf[3] = { S->img, S->ridge, S->energy };
-  const double sigma = 2.0;
+  const double sigma = EG_ID_RESID_SIGMA;
 
   for (int i = 0; i < EM_N; i++)
     {
