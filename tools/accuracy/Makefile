@@ -60,18 +60,18 @@ $(HERE)score-gabor: $(OBJ)/score.o $(GABOR_OBJ)
 # only, which pairdiag.c #includes (it needs the front-end's static helpers),
 # so it is compiled from source here rather than linked as an object.
 $(HERE)pairdiag: $(HERE)pairdiag.c $(DRV)/gabor/egis_match_gabor.c $(DRV)/gabor/egis_match_check.h \
-                 $(DRV)/gabor/egis_cr_tuning_gabor.h $(DRV)/tsteppy/egis_match.h
+                 $(DRV)/gabor/egis_identity_check.h $(DRV)/gabor/egis_cr_tuning_gabor.h $(DRV)/tsteppy/egis_match.h
 	$(CC) $(GABOR_CFLAGS) -o $@ $< -lm
 # `make pairdiag` (what pairdiag.c tells you to run) names the target by its
 # bare name; without this alias make falls back on its built-in %: %.c rule,
 # which has none of the flags above and fails.
 pairdiag: $(HERE)pairdiag
 
-$(OBJ)/gabor/egis_engine_cleanroom.o: $(DRV)/egis_engine_cleanroom.c $(DRV)/gabor/egis_cr_tuning_gabor.h $(DRV)/gabor/egis_match_check.h
+$(OBJ)/gabor/egis_engine_cleanroom.o: $(DRV)/egis_engine_cleanroom.c $(DRV)/gabor/egis_cr_tuning_gabor.h $(DRV)/gabor/egis_match_check.h $(DRV)/gabor/egis_identity_check.h
 	@mkdir -p $(dir $@)
 	$(CC) $(GABOR_CFLAGS) -c -o $@ $<
 
-$(OBJ)/gabor/egis_match_gabor.o: $(DRV)/gabor/egis_match_gabor.c $(DRV)/tsteppy/egis_match.h
+$(OBJ)/gabor/egis_match_gabor.o: $(DRV)/gabor/egis_match_gabor.c $(DRV)/gabor/egis_match_check.h $(DRV)/gabor/egis_identity_check.h $(DRV)/tsteppy/egis_match.h
 	@mkdir -p $(dir $@)
 	$(CC) $(GABOR_CFLAGS) -c -o $@ $<
 
@@ -99,8 +99,16 @@ $(OBJ)/cleanroom/egis_match.o: $(DRV)/tsteppy/egis_match.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CLEAN_CFLAGS) -c -o $@ $<
 
+$(HERE)test-gabor-identity: $(HERE)test_gabor_identity.c $(GABOR_OBJ) \
+                            $(DRV)/egis_engine.h $(DRV)/gabor/egis_match_check.h \
+                            $(DRV)/gabor/egis_identity_check.h $(DRV)/tsteppy/egis_match.h
+	$(CC) $(GABOR_CFLAGS) -o $@ $< $(GABOR_OBJ) -lm
+
+test: $(HERE)test-gabor-identity
+	$(HERE)test-gabor-identity
+
 clean:
-	rm -rf $(OBJ) $(HERE)score-vendor $(HERE)score-cleanroom $(HERE)score-gabor $(HERE)pairdiag $(HERE)nbis-count
+	rm -rf $(OBJ) $(HERE)score-vendor $(HERE)score-cleanroom $(HERE)score-gabor $(HERE)pairdiag $(HERE)test-gabor-identity $(HERE)nbis-count
 
 # How many minutiae NBIS mindtct finds per frame (the "why not an image
 # driver" number, docs/matcher-comparison.md). Needs a libfprint source tree
@@ -116,4 +124,4 @@ nbis-count: $(HERE)nbis_count.c
 	    -I$(NBIS)/include -I$(NBIS)/libfprint-include -I$(LIBFPRINT_SRC)/libfprint \
 	    $(wildcard $(NBIS)/mindtct/*.c) $$(pkg-config --cflags --libs glib-2.0) -lm
 
-.PHONY: all clean nbis-count pairdiag
+.PHONY: all clean nbis-count pairdiag test

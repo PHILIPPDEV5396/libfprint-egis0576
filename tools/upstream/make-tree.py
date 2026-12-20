@@ -64,10 +64,18 @@ def adapter(src):
         '#include "gabor/egis_cr_tuning_gabor.h"\n'
         '#include "gabor/egis_match_check.h"\n'
         '#define EGIS_CR_HAVE_MATCH_EX 1\n'
+        '#define EGIS_CR_MATCH_RAW(a, b, ra, rb) em_match_raw ((a), (b), (ra), (rb))\n'
+        '#else\n'
+        '#define EGIS_CR_MATCH_RAW(a, b, ra, rb) ((void) (ra), (void) (rb), em_match ((a), (b)))\n'
         '#endif\n',
         '#include "egis_cr_tuning.h"\n'
         '#include "egis_match_check.h"\n',
         'the front-end selection block in egis_engine_cleanroom.c')
+    s = must_replace(
+        s,
+        'EGIS_CR_MATCH_RAW (&e->frames[i], p, tmpl_raw, probe_raw)',
+        'em_match_raw (&e->frames[i], p, tmpl_raw, probe_raw)',
+        'the EGIS_CR_MATCH_RAW call in egis_engine_cleanroom.c')
     # its comment paragraph
     s = re.sub(r'/\* The out-of-tree repository also builds this adapter on the original\n'
                r'(?: \*.*\n)*? \* point\. Only the Gabor build is submitted\. \*/\n',
@@ -150,6 +158,7 @@ def main():
         'egis0576/egis_match.h': os.path.join(d, 'egis0576', 'tsteppy', 'egis_match.h'),
         'egis0576/egis_match_gabor.c': os.path.join(d, 'egis0576', 'gabor', 'egis_match_gabor.c'),
         'egis0576/egis_match_check.h': os.path.join(d, 'egis0576', 'gabor', 'egis_match_check.h'),
+        'egis0576/egis_identity_check.h': os.path.join(d, 'egis0576', 'gabor', 'egis_identity_check.h'),
         'egis0576/egis_cr_tuning.h': os.path.join(d, 'egis0576', 'gabor', 'egis_cr_tuning_gabor.h'),
     }
     for rel, src in copies.items():

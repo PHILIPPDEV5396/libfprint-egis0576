@@ -1237,11 +1237,14 @@ em_match_ex (const EmFrame *a, const EmFrame *b, EmMatchInfo *info)
   return eg_fq_eval (a, b, s, dx, dy, r, info);
 }
 
-/* ---- decision (constants in em_check.h) ------------------------------- */
-double
-em_match (const EmFrame *a, const EmFrame *b)
+#if EM_ID_ENABLE
+#include "egis_identity_check.h"
+#endif
+
+/* ---- decision (constants in egis_match_check.h) ------------------------- */
+static double
+eg_match_fq (const EmFrame *a, const EmFrame *b, EmMatchInfo *in)
 {
-  EmMatchInfo in;
   double s;
 
 #if EM_FQ_ENABLE
@@ -1255,12 +1258,12 @@ em_match (const EmFrame *a, const EmFrame *b)
      * distribution comparable to the ungated front-end. */
     if (s < EM_FQ_GATE_FROM)
       return s;
-    s = eg_fq_eval (a, b, s, dx, dy, r, &in);
+    s = eg_fq_eval (a, b, s, dx, dy, r, in);
   }
   if (s > -1.0)
     {
-      if (in.nblk < EM_FQ_MIN_NBLK || in.mad > EM_FQ_MAX_MAD ||
-          in.corr < EM_FQ_MIN_CORR)
+      if (in->nblk < EM_FQ_MIN_NBLK || in->mad > EM_FQ_MAX_MAD ||
+          in->corr < EM_FQ_MIN_CORR)
         return EM_FQ_REJECT;
       /* A flat period map is what a synthetic grating has -- and also what a
        * real finger has over some of its regions: on the second reference
@@ -1269,14 +1272,46 @@ em_match (const EmFrame *a, const EmFrame *b)
        * it away (press score 0.97 -> 0.73, a false reject). So a flat probe
        * is rejected only when its map does NOT reproduce the template's: a
        * grating has nothing to reproduce (corr ~0), skin does. */
-      if (in.p_spread < EM_FQ_MIN_PSPREAD &&
-          !(in.p_spread >= EM_FQ_RESCUE_PSPREAD &&
-            in.corr >= EM_FQ_RESCUE_CORR &&
-            in.mad <= EM_FQ_RESCUE_MAD))
+      if (in->p_spread < EM_FQ_MIN_PSPREAD &&
+          !(in->p_spread >= EM_FQ_RESCUE_PSPREAD &&
+            in->corr >= EM_FQ_RESCUE_CORR &&
+            in->mad <= EM_FQ_RESCUE_MAD))
         return EM_FQ_REJECT;
     }
 #else
-  s = em_match_ex (a, b, &in);
+  s = em_match_ex (a, b, in);
+#endif
+  return s;
+}
+
+double
+em_match (const EmFrame *a, const EmFrame *b)
+{
+  EmMatchInfo in;
+
+  return eg_match_fq (a, b, &in);
+}
+
+double
+em_match_raw (const EmFrame *a,
+              const EmFrame *b,
+              const uint8_t *raw_a,
+              const uint8_t *raw_b)
+{
+  EmMatchInfo in;
+  double s;
+
+  memset (&in, 0, sizeof in);
+  s = eg_match_fq (a, b, &in);
+#if EM_ID_ENABLE
+  if (s >= EM_FQ_GATE_FROM && raw_a != NULL && raw_b != NULL)
+    {
+      if (!eg_identity_check (raw_a, raw_b, &in))
+        return EM_ID_REJECT;
+    }
+#else
+  (void) raw_a;
+  (void) raw_b;
 #endif
   return s;
 }

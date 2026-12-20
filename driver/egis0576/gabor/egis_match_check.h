@@ -163,11 +163,49 @@ typedef struct
 #define EM_FQ_GATE_FROM 0.70 /* run the check only from this NCC upwards */
 #endif
 
+/* Clean-room identity verification gate (fine residual + phase dislocations).
+ * Constants are guarded with #ifndef so A/B builds and out-of-sample tuning
+ * can override them via GABOR_EXTRA without editing this header. */
+#ifndef EM_ID_ENABLE
+#define EM_ID_ENABLE 1
+#endif
+#define EM_ID_REJECT 0.0
+#ifndef EM_ID_MIN_BLOCKS
+#define EM_ID_MIN_BLOCKS 4
+#endif
+#ifndef EM_ID_RESID_STRONG
+#define EM_ID_RESID_STRONG 0.16
+#endif
+#ifndef EM_ID_RESID_SOFT
+#define EM_ID_RESID_SOFT 0.09
+#endif
+#ifndef EM_ID_RESID_FLOOR
+#define EM_ID_RESID_FLOOR 0.04
+#endif
+#ifndef EM_ID_SING_SOFT_MIN
+#define EM_ID_SING_SOFT_MIN 2
+#endif
+#ifndef EM_ID_SING_SOFT_F1
+#define EM_ID_SING_SOFT_F1 0.45
+#endif
+#ifndef EM_ID_SING_STRONG_MIN
+#define EM_ID_SING_STRONG_MIN 3
+#endif
+#ifndef EM_ID_SING_STRONG_F1
+#define EM_ID_SING_STRONG_F1 0.60
+#endif
 
 /* em_match() with the diagnostics of the winning alignment. */
 double em_match_ex (const EmFrame *a,
                     const EmFrame *b,
                     EmMatchInfo   *info);
+
+/* em_match() with fine-structure and phase-dislocation identity verification
+ * on the flat-fielded frames raw_a and raw_b. */
+double em_match_raw (const EmFrame *a,
+                     const EmFrame *b,
+                     const uint8_t *raw_a,
+                     const uint8_t *raw_b);
 
 /* block period map of one frame (in its own coordinates); returns #valid */
 int em_period_map (const double  *img,

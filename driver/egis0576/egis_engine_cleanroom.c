@@ -154,6 +154,9 @@
 #include "gabor/egis_cr_tuning_gabor.h"
 #include "gabor/egis_match_check.h"
 #define EGIS_CR_HAVE_MATCH_EX 1
+#define EGIS_CR_MATCH_RAW(a, b, ra, rb) em_match_raw ((a), (b), (ra), (rb))
+#else
+#define EGIS_CR_MATCH_RAW(a, b, ra, rb) ((void) (ra), (void) (rb), em_match ((a), (b)))
 #endif
 
 /* Must equal EGIS0576_ENROLL_STAGES in driver/egis0576.c. If the driver asks
@@ -248,6 +251,7 @@ typedef struct
 {
   int      nframes;
   EmFrame *frames;                                /* nframes EmFrames */
+  uint8_t *raw;                                   /* nframes * EGIS_IMG_SIZE */
 } CrEntry;
 
 typedef struct
@@ -279,6 +283,8 @@ gallery_free (EgisEngine *e)
     {
       free (e->gallery[i].frames);
       e->gallery[i].frames = NULL;
+      free (e->gallery[i].raw);
+      e->gallery[i].raw = NULL;
       e->gallery[i].nframes = 0;
     }
   e->gallery_n = 0;
@@ -294,7 +300,8 @@ ncc_to_score (double ncc)
 
 /* best-of-N over one gallery entry; -1 if nothing could be scored */
 static int
-score_entry (const EmFrame *p, const CrEntry *e, int stop_at_accept)
+score_entry (const EmFrame *p, const uint8_t *probe_raw,
+             const CrEntry *e, int stop_at_accept)
 {
   double best = -1.0;
 
@@ -303,7 +310,8 @@ score_entry (const EmFrame *p, const CrEntry *e, int stop_at_accept)
       /* template first, probe second: tsteppy's em_match is symmetric, but
        * a front-end that resamples the probe (rotation search) is not, and
        * this is the order the accuracy kit measures. */
-      double s = em_match (&e->frames[i], p);
+      const uint8_t *tmpl_raw = e->raw ? e->raw + (size_t) i * EGIS_IMG_SIZE : NULL;
+      double s = EGIS_CR_MATCH_RAW (&e->frames[i], p, tmpl_raw, probe_raw);
       if (s > best)
         best = s;
       /* verify only needs "over the threshold or not", so it stops at the
@@ -460,12 +468,15 @@ egis_gallery_load (EgisEngine *e, const uint8_t *const *blobs, const int *sizes,
   for (int i = 0; i < n; i++)
     {
       int nf = nframes[i];
+      size_t raw_bytes = (size_t) nf * EGIS_IMG_SIZE;
       e->gallery[i].frames = calloc ((size_t) nf, sizeof (EmFrame));
-      if (!e->gallery[i].frames)
+      e->gallery[i].raw = malloc (raw_bytes);
+      if (!e->gallery[i].frames || !e->gallery[i].raw)
         {
           gallery_free (e);
           return -1;
         }
+      memcpy (e->gallery[i].raw, blobs[i], raw_bytes);
       e->gallery[i].nframes = nf;
       for (int k = 0; k < nf; k++)
         em_frame_compute (blobs[i] + k * EGIS_IMG_SIZE, &e->gallery[i].frames[k]);
@@ -482,7 +493,7 @@ egis_verify (EgisEngine *e, const uint8_t *raw, int idx)
   em_frame_compute (raw, &e->probe);
   if (e->probe.coverage < EGIS_CR_MIN_COVERAGE)
     return -1;
-  return score_entry (&e->probe, &e->gallery[idx], EGIS_CR_VERIFY_EARLY_EXIT);
+  return score_entry (&e->probe, raw, &e->gallery[idx], EGIS_CR_VERIFY_EARLY_EXIT);
 }
 
 int
@@ -535,7 +546,7 @@ egis_identify (EgisEngine *e, const uint8_t *raw, int *out_idx)
     {
       if (!e->gallery[i].frames)
         continue;
-      int s = score_entry (&e->probe, &e->gallery[i], 0);
+      int s = score_entry (&e->probe, raw, &e->gallery[i], 0);
       if (s > best)                                /* strict: ties keep lower idx */
         {
           best = s;
